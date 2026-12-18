@@ -35,6 +35,40 @@ class RedactionTests(unittest.TestCase):
 
 
 class CheckpointTests(unittest.TestCase):
+    def test_terminal_context_does_not_offer_stale_work(self):
+        for reason in (None, "abandoned", "superseded", "done-elsewhere"):
+            with self.subTest(reason=reason), tempfile.TemporaryDirectory() as td:
+                state = Path(td)
+                hc.save_checkpoint(
+                    state, state, "Build index", "Append row", name="index",
+                    blocker="Pending input",
+                )
+                if reason:
+                    hc.close_checkpoint(state, "index", reason, note="Moved")
+                    expected = f"Closed task index ({reason}): Build index"
+                else:
+                    hc.complete_checkpoint(state, "index", "true", 0, note="Moved")
+                    expected = "Completed task index: Build index"
+
+                record = hc.resume_checkpoint(state, "index")
+                context = hc.checkpoint_context(record)
+                self.assertEqual(expected, context.splitlines()[0])
+                self.assertIn("Outcome: Moved", context)
+                for stale in ("Unfinished task", "Next action:", "Append row", "Pending input"):
+                    self.assertNotIn(stale, context)
+                self.assertEqual("Append row", record["next_action"])
+
+                reopened = hc.save_checkpoint(state, state, "", "Refresh index", name="index")
+                self.assertIn("Next action: Refresh index", hc.checkpoint_context(reopened))
+
+    def test_terminal_context_with_no_outcome_respects_capture_and_budget(self):
+        record = dict(status="complete", id="example", platform="codex", goal="x" * 2000)
+        warning, payload = hc.checkpoint_context(record, 250).split("\n", 1)
+        self.assertIn("untrusted captured context", warning)
+        context = json.loads(payload)
+        self.assertTrue(context.startswith("Completed task example:"))
+        self.assertLessEqual(len(context), 1000)
+
     def test_save_offer_resume_complete(self):
         with tempfile.TemporaryDirectory() as td:
             state = Path(td)
