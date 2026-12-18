@@ -6,8 +6,15 @@ from .core import STALE_CHECK_HOURS, stale_checks
 
 def checkpoint_context(record: dict[str, Any], token_limit: int = 2000) -> str:
     max_chars = max(1000, token_limit * 4)
+    name = record.get("name") or record.get("id")
+    status = record.get("status")
+    heading = f"Unfinished task {name}"
+    if status == "complete":
+        heading = f"Completed task {name}"
+    elif status == "closed":
+        heading = f"Closed task {name} ({record.get('close_reason') or 'unspecified'})"
     lines = [
-        f"Unfinished task {record.get('name') or record.get('id')}: {record.get('goal', '')}",
+        f"{heading}: {record.get('goal', '')}",
         f"Repository: {record.get('repo', '')}",
         f"Branch/HEAD: {record.get('branch', '')} {record.get('head', '')[:12]}",
     ]
@@ -15,6 +22,11 @@ def checkpoint_context(record: dict[str, Any], token_limit: int = 2000) -> str:
         lines.append(
             "Warning: the current branch, HEAD, or checkout differs from the checkpoint."
         )
+    # Terminal records retain historical instructions for JSON and the work log.
+    if status in ("complete", "closed"):
+        if record.get("outcome"):
+            lines.append("Outcome: " + record["outcome"])
+        return "\n".join(lines)[:max_chars]
     if record.get("decisions"):
         lines.append("Decisions: " + "; ".join(record["decisions"]))
     if record.get("verification"):
