@@ -22,8 +22,9 @@ def _compact_context(record, header, warnings, rendered, limit):
     checks = record.get("verification") or []
     times = [_result_time(check) for check in checks]
     # Without comparable timestamps a partial list can hide a newer failure.
-    mixed = {1, 2}.issubset(rank for rank, _ in times)
-    order = "check order uncertain" if mixed else "newest first"
+    completed = [stamp for rank, stamp in times if rank]
+    uncertain = None in completed or len(set(completed)) != len(completed)
+    order = "check order uncertain" if uncertain else "newest first"
     notice = (
         f"Context shortened ({order}). "
         "Read the full JSON via resume without --context before acting."
@@ -41,7 +42,7 @@ def _compact_context(record, header, warnings, rendered, limit):
     # Prefer a recent result and decision before filling space with older items.
     # Pop from the end so equal or absent timestamps favor the later slot.
     results = [value for _, value in sorted(zip(times, rendered), key=lambda pair: pair[0])]
-    if mixed:
+    if uncertain:
         results = ["; ".join(reversed(results))]
     decisions = list(record.get("decisions") or [])
     while results or decisions:

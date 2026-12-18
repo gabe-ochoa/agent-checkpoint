@@ -85,3 +85,18 @@ class ContextBudgetTests(unittest.TestCase):
             self.assertIn("Next action: Check totals before publishing", text)
             self.assertIn(self.task["decisions"][-1], text)
             self.assertLessEqual(len(text), 1000)
+
+    def test_in_place_updates_with_no_unique_time_do_not_suggest_a_pass(self):
+        for timestamp in ("", "2026-01-01T00:00:00Z"):
+            with self.subTest(timestamp=timestamp):
+                self.task.update(
+                    blocker="b" * 440,
+                    verification=[
+                        dict(command="f" * 490, status="failed", completed_at=timestamp),
+                        dict(command="old", status="passed", completed_at=timestamp),
+                    ],
+                )
+                text = checkpoint_context(self.task, 250)
+                self.assertIn("order uncertain", text)
+                self.assertNotIn("old [passed]", text)
+                self.assertIn("Next action: Check totals before publishing", text)
