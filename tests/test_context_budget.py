@@ -29,6 +29,8 @@ class ContextBudgetTests(unittest.TestCase):
             with self.subTest(tokens=tokens):
                 text = checkpoint_context(self.task, tokens)
                 self.assertLessEqual(len(text), max(1000, 4 * tokens))
+                if "check rows [passed]" in text:
+                    self.assertLess(text.index("check totals [failed]"), text.index("check rows [passed]"))
                 for field in ("checkout differs", "pending for over", "full JSON",
                               "check totals [failed]", "Blocker: Missing data",
                               "Next action: Check totals before publishing"):
@@ -48,6 +50,21 @@ class ContextBudgetTests(unittest.TestCase):
         self.assertIn("Next action: Check totals before publishing", text)
         self.assertNotIn("old [passed]", text)
         self.assertNotIn("failed f", text)
+
+    def test_unknown_result_time_does_not_leave_a_misleading_pass(self):
+        for timestamp in ("", "2026-01-03T12:00:00", "invalid"):
+            with self.subTest(timestamp=timestamp):
+                self.task.update(
+                    blocker="b" * 450,
+                    verification=[
+                        dict(command="old", status="passed", completed_at="2026-01-01T00:00:00Z"),
+                        dict(command="f" * 480, status="failed", completed_at=timestamp),
+                    ],
+                )
+                text = checkpoint_context(self.task, 250)
+                self.assertIn("order uncertain", text)
+                self.assertNotIn("old [passed]", text)
+                self.assertIn("Next action: Check totals before publishing", text)
 
     def test_no_partial_instruction_if_active_fields_exceed_budget(self):
         for field in ("goal", "blocker", "next_action"):

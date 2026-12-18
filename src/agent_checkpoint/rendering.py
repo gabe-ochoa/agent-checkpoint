@@ -19,7 +19,15 @@ def _result_time(entry):
 
 
 def _compact_context(record, header, warnings, rendered, limit):
-    notice = "Context shortened (newest first). Read the full JSON via resume without --context before acting."
+    checks = record.get("verification") or []
+    times = [_result_time(check) for check in checks]
+    # Without comparable timestamps a partial list can hide a newer failure.
+    mixed = {1, 2}.issubset(rank for rank, _ in times)
+    order = "check order uncertain" if mixed else "newest first"
+    notice = (
+        f"Context shortened ({order}). "
+        "Read the full JSON via resume without --context before acting."
+    )
     current = [*header, *warnings, notice]
     if record.get("blocker"):
         current.append("Blocker: " + record["blocker"])
@@ -31,17 +39,18 @@ def _compact_context(record, header, warnings, rendered, limit):
         return "\n".join([notice, *warnings, f"Unfinished task {name}"])[:limit]
 
     # Prefer a recent result and decision before filling space with older items.
-    checks = record.get("verification") or []
     # Pop from the end so equal or absent timestamps favor the later slot.
-    indexes = sorted(range(len(checks)), key=lambda i: _result_time(checks[i]))
+    results = [value for _, value in sorted(zip(times, rendered), key=lambda pair: pair[0])]
+    if mixed:
+        results = ["; ".join(reversed(results))]
     decisions = list(record.get("decisions") or [])
-    while indexes or decisions:
-        if indexes:
-            line = "\nVerification: " + rendered[indexes.pop()]
+    while results or decisions:
+        if results:
+            line = "\nVerification: " + results.pop()
             if len(text) + len(line) <= limit:
                 text += line
             else:
-                indexes.clear()  # Never substitute an older check for an omitted result.
+                results.clear()  # Never substitute an older check for an omitted result.
         if decisions:
             line = "\nDecision: " + decisions.pop()
             if len(text) + len(line) <= limit:
