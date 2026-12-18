@@ -1,7 +1,54 @@
+from datetime import datetime
 from pathlib import Path
 from typing import Any
 
 from .core import STALE_CHECK_HOURS, stale_checks
+
+
+def _result_time(entry):
+    """A pending check can be completed in place, out of list order."""
+    if isinstance(entry, dict) and entry.get("status") in ("passed", "failed", "manual"):
+        try:
+            stamp = datetime.fromisoformat(entry["completed_at"])
+            if stamp.tzinfo is not None:
+                return (2, stamp)
+        except (KeyError, TypeError, ValueError):
+            pass
+        return (1, None)
+    return (0, None)
+
+
+def _compact_context(record, header, warnings, rendered, limit):
+    notice = "Context shortened (newest first). Read the full JSON via resume without --context before acting."
+    current = [*header, *warnings, notice]
+    if record.get("blocker"):
+        current.append("Blocker: " + record["blocker"])
+    current.append("Next action: " + record.get("next_action", ""))
+    text = "\n".join(current)
+    if len(text) > limit:
+        # Never show half of an instruction or separate it from its constraints.
+        name = record.get("name") or record.get("id")
+        return "\n".join([notice, *warnings, f"Unfinished task {name}"])[:limit]
+
+    # Prefer a recent result and decision before filling space with older items.
+    checks = record.get("verification") or []
+    # Pop from the end so equal or absent timestamps favor the later slot.
+    indexes = sorted(range(len(checks)), key=lambda i: _result_time(checks[i]))
+    decisions = list(record.get("decisions") or [])
+    while indexes or decisions:
+        if indexes:
+            line = "\nVerification: " + rendered[indexes.pop()]
+            if len(text) + len(line) <= limit:
+                text += line
+            else:
+                indexes.clear()  # Never substitute an older check for an omitted result.
+        if decisions:
+            line = "\nDecision: " + decisions.pop()
+            if len(text) + len(line) <= limit:
+                text += line
+            else:
+                decisions.clear()
+    return text
 
 
 def checkpoint_context(record: dict[str, Any], token_limit: int = 2000) -> str:
@@ -18,10 +65,13 @@ def checkpoint_context(record: dict[str, Any], token_limit: int = 2000) -> str:
         f"Repository: {record.get('repo', '')}",
         f"Branch/HEAD: {record.get('branch', '')} {record.get('head', '')[:12]}",
     ]
+    warnings = []
     if record.get("diverged"):
-        lines.append(
+        warnings.append(
             "Warning: the current branch, HEAD, or checkout differs from the checkpoint."
         )
+    header = lines.copy()
+    lines.extend(warnings)
     # Terminal records retain historical instructions for JSON and the work log.
     if status in ("complete", "closed"):
         if record.get("outcome"):
@@ -29,8 +79,8 @@ def checkpoint_context(record: dict[str, Any], token_limit: int = 2000) -> str:
         return "\n".join(lines)[:max_chars]
     if record.get("decisions"):
         lines.append("Decisions: " + "; ".join(record["decisions"]))
+    rendered = []
     if record.get("verification"):
-        rendered = []
         for evidence in record["verification"]:
             if isinstance(evidence, dict):
                 rendered.append(
@@ -39,17 +89,20 @@ def checkpoint_context(record: dict[str, Any], token_limit: int = 2000) -> str:
             else:
                 rendered.append(str(evidence))
         lines.append("Verification: " + "; ".join(rendered))
-        if stale_checks(record):
-            lines.append(
-                f"Warning: {stale_checks(record)} check(s) pending for over {STALE_CHECK_HOURS}h."
-            )
+        if stale := stale_checks(record):
+            warning = f"Warning: {stale} check(s) pending for over {STALE_CHECK_HOURS}h."
+            warnings.append(warning)
+            lines.append(warning)
     if record.get("blocker"):
         lines.append("Blocker: " + record["blocker"])
     if record.get("blocker_history"):
         earlier = [item.get("blocker", "") for item in record["blocker_history"][-3:]]
         lines.append("Earlier blockers (resolved): " + "; ".join(earlier))
     lines.append("Next action: " + record.get("next_action", ""))
-    return "\n".join(lines)[:max_chars]
+    text = "\n".join(lines)
+    if len(text) <= max_chars:
+        return text
+    return _compact_context(record, header, warnings, rendered, max_chars)
 
 
 def render_work_log(entries: list[dict[str, Any]]) -> str:

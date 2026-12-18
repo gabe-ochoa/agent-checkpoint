@@ -40,6 +40,8 @@ agent-checkpoint complete parser --run "python3 -m unittest discover" --note "Pa
 agent-checkpoint log
 ```
 
+When an open task exceeds the context budget, `resume --context` and `offer --context` now prioritize the blocker and next action, then recent checks and decisions. The summary warns about omitted details. If the active instructions cannot fit together, it omits them. Read the full JSON with `agent-checkpoint resume NAME` before acting on a shortened summary.
+
 For a completed or closed task, `resume --context` now shows the final status and any recorded outcome. It omits earlier instructions and blockers. To inspect the full record, including the historical next action, use `resume NAME` without `--context`. The JSON format is unchanged.
 
 Saving the same name updates a task. Saving a finished task reopens it. `verify` records results and leaves it open. Failed checks leave it open. `complete --manual` records an explicit human override. Verification commands run in `/bin/sh` with your PATH and are caller-authorized code. Captured text never runs commands.
